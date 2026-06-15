@@ -1,0 +1,80 @@
+# Secrets & environment
+.env
+.env.local
+.env.*.local
+
+# Database files
+*.db
+*.db-shm
+*.db-wal
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+
+# Package build artefacts
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+*.whl
+MANIFEST
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+.conda/
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+coverage.json
+htmlcov/
+.tox/
+.nox/
+
+# Type checking
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pytype/
+
+# Linter cache
+.ruff_cache/
+
+# Logs
+*.log
+logs/
+
+# IDE / editor
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+.DS_Store
+Thumbs.db
+
+# Claude Code internal settings (do not commit)
+.claude/
+
+# HuggingFace model cache (large, not project code)
+.cache/huggingface/
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+*~

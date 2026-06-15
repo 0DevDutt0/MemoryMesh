@@ -1,0 +1,3 @@
+[console_scripts]
+memorymesh-api = memorymesh.api.main:run_server
+memorymesh-mcp = memorymesh.mcp.server:run_mcp
