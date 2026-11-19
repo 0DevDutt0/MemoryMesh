@@ -9,4 +9,4 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health")
 async def health() -> dict:
-    return {"status": "ok", "ts": datetime.datetime.utcnow().isoformat()}
+    return {"status": "ok", "ts": datetime.datetime.now(datetime.UTC).isoformat()}

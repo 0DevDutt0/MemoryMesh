@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import sys
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import numpy as np
 import pytest
 
 from memorymesh.memory.types import MemoryType
@@ -16,7 +21,9 @@ async def test_search_returns_results(retriever, store):
     await store.create(MemoryCreate(content="user prefers python", agent_id="a1"))
     await store.create(MemoryCreate(content="user dislikes java", agent_id="a1"))
 
-    results = await retriever.search(SearchRequest(query="programming language preference", agent_id="a1", k=5))
+    results = await retriever.search(
+        SearchRequest(query="programming language preference", agent_id="a1", k=5)
+    )
     assert len(results) > 0
 
 
@@ -63,10 +70,14 @@ async def test_search_respects_k_limit(retriever, store):
 
 async def test_search_memory_type_filter(retriever, store):
     await store.create(
-        MemoryCreate(content="episodic fact", agent_id="filter-agent", memory_type=MemoryType.EPISODIC)
+        MemoryCreate(
+            content="episodic fact", agent_id="filter-agent", memory_type=MemoryType.EPISODIC
+        )
     )
     await store.create(
-        MemoryCreate(content="semantic fact", agent_id="filter-agent", memory_type=MemoryType.SEMANTIC)
+        MemoryCreate(
+            content="semantic fact", agent_id="filter-agent", memory_type=MemoryType.SEMANTIC
+        )
     )
 
     results = await retriever.search(
@@ -77,7 +88,9 @@ async def test_search_memory_type_filter(retriever, store):
 
 
 async def test_search_min_score_filter(retriever, store):
-    await store.create(MemoryCreate(content="relevant content about python", agent_id="score-agent"))
+    await store.create(
+        MemoryCreate(content="relevant content about python", agent_id="score-agent")
+    )
 
     results = await retriever.search(
         SearchRequest(query="python", agent_id="score-agent", min_score=0.99)
@@ -117,9 +130,7 @@ async def test_get_graph_nodes_have_correct_fields(retriever, store):
 
 async def test_search_exclude_compressed(retriever, store):
     m = await store.create(MemoryCreate(content="compressed memory", agent_id="comp-agent"))
-    await store._db.execute(
-        "UPDATE memories SET is_compressed = 1 WHERE id = ?", (m.id,)
-    )
+    await store._db.execute("UPDATE memories SET is_compressed = 1 WHERE id = ?", (m.id,))
     await store._db.commit()
 
     results = await retriever.search(
@@ -127,3 +138,68 @@ async def test_search_exclude_compressed(retriever, store):
     )
     ids = {r.memory.id for r in results}
     assert m.id not in ids
+
+
+class _SortedIndex:
+    """Faithfully return scores ordered by similarity and IDs in insertion order."""
+
+    def __init__(self, _dim):
+        self.matrix = None
+
+    def add(self, matrix):
+        self.matrix = matrix
+
+    def search(self, query, k):
+        scores = query @ self.matrix.T
+        ids = np.argsort(-scores, axis=1)[:, :k]
+        return np.take_along_axis(scores, ids, axis=1), ids
+
+
+@pytest.mark.parametrize("backend", ["numpy", "faiss-contract", "faiss-native"])
+async def test_search_attaches_similarity_to_correct_memory(
+    backend, store, retriever, mock_embedder, monkeypatch
+):
+    if backend == "numpy":
+        monkeypatch.setitem(sys.modules, "faiss", None)
+    elif backend == "faiss-contract":
+        monkeypatch.setitem(sys.modules, "faiss", SimpleNamespace(IndexFlatIP=_SortedIndex))
+    else:
+        pytest.importorskip("faiss")
+
+    def vector(text):
+        return np.array([0, 1] if text == "unrelated" else [1, 0], dtype=np.float32)
+
+    mock_embedder.encode.side_effect = vector
+    decoy = await store.create(MemoryCreate(content="unrelated", agent_id="rank"))
+    match = await store.create(MemoryCreate(content="desired", agent_id="rank"))
+    results = await retriever.search(
+        SearchRequest(
+            query="ask", agent_id="rank", semantic_weight=1, recency_weight=0, importance_weight=0
+        )
+    )
+    assert [(hit.memory.id, hit.score) for hit in results] == [(match.id, 1.0), (decoy.id, 0.0)]
+
+
+async def test_type_aware_retention_changes_ranking(store, retriever):
+    episodic = await store.create(
+        MemoryCreate(content="a", agent_id="retention", memory_type=MemoryType.EPISODIC)
+    )
+    procedural = await store.create(
+        MemoryCreate(content="b", agent_id="retention", memory_type=MemoryType.PROCEDURAL)
+    )
+    old = (datetime.now(UTC).replace(tzinfo=None) - timedelta(days=30)).isoformat()
+    async with store._db.transaction() as conn:
+        await conn.execute(
+            "UPDATE memories SET last_accessed = ? WHERE agent_id = ?", (old, "retention")
+        )
+    results = await retriever.search(
+        SearchRequest(
+            query="anything",
+            agent_id="retention",
+            semantic_weight=0,
+            recency_weight=1,
+            importance_weight=0,
+        )
+    )
+    assert [result.memory.id for result in results] == [procedural.id, episodic.id]
+    assert results[0].score > results[1].score

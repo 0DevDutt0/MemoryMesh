@@ -2,7 +2,7 @@
 MemoryMesh Quick-Start Demo
 ===========================
 Run this after starting the API server:
-  uvicorn memorymesh.api.main:app --reload
+  memorymesh-api
 
 This script demonstrates the full lifecycle:
   1. Store memories of every type
@@ -10,7 +10,7 @@ This script demonstrates the full lifecycle:
   3. Type-filtered search
   4. Memory graph
   5. Stats
-  6. Update & delete
+  6. Update and list stored memories
 """
 
 import asyncio
@@ -22,21 +22,21 @@ API = "http://localhost:8000/v1"
 
 MEMORIES = [
     {
-        "content": "Devdutt S is a software engineer from Kochi, Kerala. GitHub: 0DevDutt0. LinkedIn: devdutts.",
+        "content": "Avery works on an internal scheduling assistant for a fictional research lab.",
         "agent_id": "demo-agent",
         "memory_type": "semantic",
         "importance": 0.95,
         "metadata": {"category": "identity"},
     },
     {
-        "content": "On 2026-06-15 the user built MemoryMesh, a production-grade persistent memory server with MCP support.",
+        "content": "On 2026-06-15 Avery tested whether the scheduling assistant could recall preferences after a restart.",
         "agent_id": "demo-agent",
         "memory_type": "episodic",
         "importance": 0.9,
         "metadata": {"project": "MemoryMesh", "date": "2026-06-15"},
     },
     {
-        "content": "To launch MemoryMesh: pip install -e '.[dev]', then uvicorn memorymesh.api.main:app --reload",
+        "content": "To launch MemoryMesh, install it with python -m pip install -e . and run memorymesh-api.",
         "agent_id": "demo-agent",
         "memory_type": "procedural",
         "importance": 0.85,
@@ -50,7 +50,7 @@ MEMORIES = [
         "metadata": {"category": "style"},
     },
     {
-        "content": "MemoryMesh uses BAAI/bge-large-en-v1.5 for 1024-dimensional embeddings with FAISS for vector search.",
+        "content": "MemoryMesh uses BAAI/bge-large-en-v1.5 for 1024-dimensional embeddings and supports optional FAISS vector search.",
         "agent_id": "demo-agent",
         "memory_type": "semantic",
         "importance": 0.75,

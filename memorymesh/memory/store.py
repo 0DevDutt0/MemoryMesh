@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import datetime
 import json
 import uuid
 
+import aiosqlite
 import numpy as np
 
 from memorymesh.core.database import Database
@@ -15,8 +17,9 @@ from memorymesh.schemas.memory import MemoryCreate, MemoryResponse, MemoryUpdate
 logger = get_logger(__name__)
 
 
-def _now() -> str:
-    return datetime.datetime.utcnow().isoformat()
+def utc_now() -> datetime.datetime:
+    # Keep the UTC format used by existing SQLite timestamps for chronological sorting.
+    return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 
 
 def _row_to_response(row) -> MemoryResponse:
@@ -34,12 +37,25 @@ class MemoryStore:
         self._embedder = embedder
 
     async def create(self, data: MemoryCreate) -> MemoryResponse:
-        memory_id = str(uuid.uuid4())
-        now = _now()
-        vector = self._embedder.encode(data.content)
-        vector_blob = self._embedder.vector_to_bytes(vector)
+        vector_blob = await self.encode_blob(data.content)
+        async with self._db.transaction() as conn:
+            memory_id = await self.insert_memory(conn, data, vector_blob)
+        logger.info("Memory created", extra={"id": memory_id, "agent": data.agent_id})
+        result = await self.get_by_id(memory_id)
+        assert result is not None
+        return result
 
-        await self._db.execute(
+    async def encode_blob(self, content: str) -> bytes:
+        vector = await asyncio.to_thread(self._embedder.encode, content)
+        return self._embedder.vector_to_bytes(vector)
+
+    async def insert_memory(
+        self, conn: aiosqlite.Connection, data: MemoryCreate, vector_blob: bytes
+    ) -> str:
+        memory_id = str(uuid.uuid4())
+        now = utc_now().isoformat()
+
+        await conn.execute(
             """INSERT INTO memories
                (id, agent_id, session_id, memory_type, content, importance,
                 access_count, last_accessed, created_at, metadata, is_compressed, decay_score)
@@ -56,15 +72,11 @@ class MemoryStore:
                 json.dumps(data.metadata),
             ),
         )
-        await self._db.execute(
+        await conn.execute(
             "INSERT INTO embeddings (memory_id, vector) VALUES (?,?)",
             (memory_id, vector_blob),
         )
-        await self._db.commit()
-        logger.info("Memory created", extra={"id": memory_id, "agent": data.agent_id})
-        result = await self.get_by_id(memory_id)
-        assert result is not None
-        return result
+        return memory_id
 
     async def get_by_id(self, memory_id: str) -> MemoryResponse | None:
         row = await self._db.fetchone("SELECT * FROM memories WHERE id = ?", (memory_id,))
@@ -73,20 +85,16 @@ class MemoryStore:
         return _row_to_response(row)
 
     async def update(self, memory_id: str, data: MemoryUpdate) -> MemoryResponse | None:
-        if not await self.get_by_id(memory_id):
+        existing = await self.get_by_id(memory_id)
+        if existing is None:
             return None
 
         updates: list[str] = []
         params: list = []
+        vector_blob = None
 
         if data.content is not None:
-            updates.append("content = ?")
-            params.append(data.content)
-            vector = self._embedder.encode(data.content)
-            await self._db.execute(
-                "UPDATE embeddings SET vector = ? WHERE memory_id = ?",
-                (self._embedder.vector_to_bytes(vector), memory_id),
-            )
+            vector_blob = await self.encode_blob(data.content)
         if data.importance is not None:
             updates.append("importance = ?")
             params.append(data.importance)
@@ -94,20 +102,60 @@ class MemoryStore:
             updates.append("metadata = ?")
             params.append(json.dumps(data.metadata))
 
-        if updates:
-            params.append(memory_id)
-            await self._db.execute(
-                f"UPDATE memories SET {', '.join(updates)} WHERE id = ?",
-                tuple(params),
-            )
-            await self._db.commit()
-
+        if updates or vector_blob is not None:
+            async with self._db.transaction() as conn:
+                async with conn.execute(
+                    "SELECT content, superseded_by FROM memories WHERE id = ?", (memory_id,)
+                ) as cursor:
+                    current = await cursor.fetchone()
+                if current is None:
+                    return None
+                if vector_blob is not None and current["content"] != data.content:
+                    if current["superseded_by"] is not None:
+                        await self._delete_memory(conn, current["superseded_by"])
+                    updates.extend(
+                        (
+                            "content = ?",
+                            "content_revision = content_revision + 1",
+                            "summary = NULL",
+                            "is_compressed = 0",
+                        )
+                    )
+                    params.append(data.content)
+                    await conn.execute(
+                        "INSERT INTO embeddings (memory_id, vector) VALUES (?, ?) "
+                        "ON CONFLICT(memory_id) DO UPDATE SET vector = excluded.vector",
+                        (memory_id, vector_blob),
+                    )
+                if updates:
+                    await conn.execute(
+                        f"UPDATE memories SET {', '.join(updates)} WHERE id = ?",
+                        (*params, memory_id),
+                    )
         return await self.get_by_id(memory_id)
 
     async def delete(self, memory_id: str) -> bool:
-        cur = await self._db.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
-        await self._db.commit()
-        return cur.rowcount > 0
+        async with self._db.transaction() as conn:
+            async with conn.execute(
+                "SELECT superseded_by FROM memories WHERE id = ?", (memory_id,)
+            ) as cursor:
+                current = await cursor.fetchone()
+            if current is None:
+                return False
+            if current["superseded_by"] is not None:
+                await self._delete_memory(conn, current["superseded_by"])
+            await self._delete_memory(conn, memory_id)
+            return True
+
+    async def _delete_memory(self, conn: aiosqlite.Connection, memory_id: str) -> None:
+        await conn.execute(
+            "UPDATE memories SET is_compressed = (summary IS NOT NULL), superseded_by = NULL "
+            "WHERE superseded_by = ?",
+            (memory_id,),
+        )
+        await conn.execute("DELETE FROM compression_log WHERE memory_id = ?", (memory_id,))
+        await conn.execute("DELETE FROM access_log WHERE memory_id = ?", (memory_id,))
+        await conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
 
     async def list_by_agent(
         self,
@@ -131,16 +179,39 @@ class MemoryStore:
         return [_row_to_response(r) for r in rows]
 
     async def record_access(self, memory_id: str, agent_id: str, query: str | None = None) -> None:
-        now = _now()
-        await self._db.execute(
-            "UPDATE memories SET access_count = access_count + 1, last_accessed = ? WHERE id = ?",
-            (now, memory_id),
+        now = utc_now().isoformat()
+        async with self._db.transaction() as conn:
+            cur = await conn.execute(
+                "UPDATE memories SET access_count = access_count + 1, last_accessed = ?, "
+                "decay_score = 1.0 WHERE id = ?",
+                (now, memory_id),
+            )
+            if cur.rowcount:
+                await conn.execute(
+                    "INSERT INTO access_log (id, memory_id, accessed_at, agent_id, query_used) "
+                    "VALUES (?,?,?,?,?)",
+                    (str(uuid.uuid4()), memory_id, now, agent_id, query),
+                )
+
+    async def search_candidates(
+        self, agent_id: str | None, memory_type: MemoryType | None, include_compressed: bool
+    ) -> list[aiosqlite.Row]:
+        filters = ["m.superseded_by IS NULL"]
+        params = []
+        if agent_id is not None:
+            filters.append("m.agent_id = ?")
+            params.append(agent_id)
+        if memory_type is not None:
+            filters.append("m.memory_type = ?")
+            params.append(memory_type.value)
+        if not include_compressed:
+            filters.append("m.is_compressed = 0")
+        return await self._db.fetchall(
+            "SELECT m.id, m.importance, m.access_count, m.last_accessed, m.memory_type, e.vector "
+            "FROM memories m JOIN embeddings e ON m.id = e.memory_id "
+            f"WHERE {' AND '.join(filters)} ORDER BY m.created_at, m.id",
+            tuple(params),
         )
-        await self._db.execute(
-            "INSERT INTO access_log (id, memory_id, accessed_at, agent_id, query_used) VALUES (?,?,?,?,?)",
-            (str(uuid.uuid4()), memory_id, now, agent_id, query),
-        )
-        await self._db.commit()
 
     async def load_all_embeddings(
         self, agent_id: str | None = None
@@ -171,9 +242,7 @@ class MemoryStore:
             "SELECT COUNT(*) as cnt FROM memories WHERE is_compressed = 1"
         )
         avg_decay = await self._db.fetchone("SELECT AVG(decay_score) as avg FROM memories")
-        agents = await self._db.fetchone(
-            "SELECT COUNT(DISTINCT agent_id) as cnt FROM memories"
-        )
+        agents = await self._db.fetchone("SELECT COUNT(DISTINCT agent_id) as cnt FROM memories")
         by_type = await self._db.fetchall(
             "SELECT memory_type, COUNT(*) as cnt FROM memories GROUP BY memory_type"
         )
@@ -191,7 +260,10 @@ class MemoryStore:
         )
         return [dict(r) for r in rows]
 
-    async def update_decay_score(self, memory_id: str, score: float) -> None:
-        await self._db.execute(
-            "UPDATE memories SET decay_score = ? WHERE id = ?", (score, memory_id)
-        )
+    async def update_decay_scores(self, updates: list[tuple]) -> None:
+        async with self._db.transaction() as conn:
+            await conn.executemany(
+                "UPDATE memories SET decay_score = ? WHERE id = ? AND last_accessed = ? "
+                "AND importance = ?",
+                updates,
+            )

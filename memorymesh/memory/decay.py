@@ -23,19 +23,26 @@ def compute_decay_score(
     last_accessed: datetime.datetime,
     memory_type: str = "episodic",
     decay_rate: float | None = None,
+    *,
+    now: datetime.datetime | None = None,
 ) -> float:
     """
     R = exp(-t / S)
-    S = type_multiplier * (1 + importance) * (1 + log1p(access_count) * 0.5)
+    S = type_multiplier * (1 + importance) * (1 + log1p(access_count) * 0.5) / decay_rate
     t = days since last access
     """
     from memorymesh.core.config import settings
 
     lam = decay_rate if decay_rate is not None else settings.decay_rate
-    days = max(0.0, (datetime.datetime.utcnow() - last_accessed).total_seconds() / 86400.0)
+    now = now or datetime.datetime.now(datetime.UTC)
+    if last_accessed.tzinfo is None:
+        last_accessed = last_accessed.replace(tzinfo=datetime.UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=datetime.UTC)
+    days = max(0.0, (now - last_accessed).total_seconds() / 86400.0)
     multiplier = _TYPE_MULTIPLIERS.get(memory_type, 1.0)
-    S = (1.0 / lam) * multiplier * (1.0 + importance) * (1.0 + math.log1p(access_count) * 0.5)
-    return math.exp(-days / S)
+    stability = multiplier * (1.0 + importance) * (1.0 + math.log1p(access_count) * 0.5)
+    return math.exp(-days * lam / stability)
 
 
 class DecayEngine:
@@ -55,6 +62,10 @@ class DecayEngine:
             self._task.cancel()
             logger.info("DecayEngine stopped")
 
+    async def wait_stopped(self) -> None:
+        if self._task:
+            await asyncio.gather(self._task, return_exceptions=True)
+
     async def _loop(self, interval: float) -> None:
         while True:
             try:
@@ -71,7 +82,8 @@ class DecayEngine:
         rows = await self._store._db.fetchall(
             "SELECT id, importance, access_count, last_accessed, memory_type FROM memories"
         )
-        count = 0
+        now = datetime.datetime.now(datetime.UTC)
+        updates = []
         for row in rows:
             last_accessed = datetime.datetime.fromisoformat(row["last_accessed"])
             new_score = compute_decay_score(
@@ -79,9 +91,9 @@ class DecayEngine:
                 access_count=row["access_count"],
                 last_accessed=last_accessed,
                 memory_type=row["memory_type"],
+                now=now,
             )
-            await self._store.update_decay_score(row["id"], new_score)
-            count += 1
-        if count:
-            await self._store._db.commit()
-        return count
+            updates.append((new_score, row["id"], row["last_accessed"], row["importance"]))
+        if updates:
+            await self._store.update_decay_scores(updates)
+        return len(updates)

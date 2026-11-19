@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,14 +21,14 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-large-en-v1.5"
     embedding_dim: int = 1024
 
-    compress_age_days: float = 7.0
-    compress_cluster_size: int = 20
-    compress_max_per_night: int = 500
+    compress_age_days: float = Field(default=7.0, ge=0)
+    compress_cluster_size: int = Field(default=20, ge=3, le=100)
+    compress_max_per_night: int = Field(default=500, ge=0)
 
-    decay_rate: float = 0.1
-    decay_run_interval_hours: float = 6.0
+    decay_rate: float = Field(default=0.1, ge=0)
+    decay_run_interval_hours: float = Field(default=6.0, gt=0)
 
-    api_host: str = "0.0.0.0"
+    api_host: str = "127.0.0.1"
     api_port: int = 8000
     log_level: str = "INFO"
 

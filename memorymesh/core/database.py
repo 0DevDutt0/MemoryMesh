@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 import aiosqlite
 
 from memorymesh.core.logging import get_logger
@@ -20,7 +24,9 @@ CREATE TABLE IF NOT EXISTS memories (
     created_at TEXT NOT NULL,
     metadata TEXT NOT NULL DEFAULT '{}',
     is_compressed INTEGER NOT NULL DEFAULT 0,
-    decay_score REAL NOT NULL DEFAULT 1.0
+    decay_score REAL NOT NULL DEFAULT 1.0,
+    content_revision INTEGER NOT NULL DEFAULT 0,
+    superseded_by TEXT REFERENCES memories(id) ON DELETE SET NULL
 )
 """
 
@@ -57,6 +63,8 @@ _INDICES = [
     "CREATE INDEX IF NOT EXISTS idx_memories_type ON memories(memory_type)",
     "CREATE INDEX IF NOT EXISTS idx_memories_created ON memories(created_at)",
     "CREATE INDEX IF NOT EXISTS idx_access_log_memory ON access_log(memory_id)",
+    "CREATE INDEX IF NOT EXISTS idx_compression_log_memory ON compression_log(memory_id)",
+    "CREATE INDEX IF NOT EXISTS idx_memories_superseded ON memories(superseded_by)",
 ]
 
 
@@ -66,22 +74,57 @@ class Database:
 
         self._path = db_path if db_path is not None else settings.db_path
         self._conn: aiosqlite.Connection | None = None
+        self._lock = asyncio.Lock()
 
     async def connect(self) -> None:
         self._conn = await aiosqlite.connect(self._path)
-        self._conn.row_factory = aiosqlite.Row
-        await self._conn.execute("PRAGMA journal_mode=WAL")
-        await self._conn.execute("PRAGMA foreign_keys=ON")
-        await self._conn.execute("PRAGMA synchronous=NORMAL")
-        await self._apply_ddl()
+        try:
+            self.conn.row_factory = aiosqlite.Row
+            await self.conn.execute("PRAGMA journal_mode=WAL")
+            await self.conn.execute("PRAGMA foreign_keys=ON")
+            await self.conn.execute("PRAGMA synchronous=NORMAL")
+            await self._apply_ddl()
+        except BaseException:
+            await self.close()
+            raise
         logger.info("Database connected", extra={"path": self._path})
 
     async def _apply_ddl(self) -> None:
-        for stmt in [_CREATE_MEMORIES, _CREATE_EMBEDDINGS, _CREATE_COMPRESSION_LOG, _CREATE_ACCESS_LOG]:
-            await self._conn.execute(stmt)  # type: ignore[union-attr]
-        for idx in _INDICES:
-            await self._conn.execute(idx)  # type: ignore[union-attr]
-        await self._conn.commit()  # type: ignore[union-attr]
+        async with self.transaction() as conn:
+            for stmt in (
+                _CREATE_MEMORIES,
+                _CREATE_EMBEDDINGS,
+                _CREATE_COMPRESSION_LOG,
+                _CREATE_ACCESS_LOG,
+            ):
+                await conn.execute(stmt)
+            async with conn.execute("PRAGMA table_info(memories)") as cursor:
+                columns = {row["name"] for row in await cursor.fetchall()}
+            if "content_revision" not in columns:
+                await conn.execute(
+                    "ALTER TABLE memories ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 0"
+                )
+            if "superseded_by" not in columns:
+                await conn.execute(
+                    "ALTER TABLE memories ADD COLUMN superseded_by TEXT "
+                    "REFERENCES memories(id) ON DELETE SET NULL"
+                )
+                # Earlier versions stored the Tier 2 target in a summary status message.
+                await conn.execute(
+                    """UPDATE memories
+                       SET superseded_by = (SELECT id FROM memories AS target
+                               WHERE target.id = substr(memories.summary, 18)
+                               AND target.agent_id = memories.agent_id AND target.id != memories.id),
+                           summary = NULL,
+                           is_compressed = EXISTS (
+                               SELECT 1 FROM memories AS target
+                               WHERE target.id = substr(memories.summary, 18)
+                               AND target.agent_id = memories.agent_id AND target.id != memories.id)
+                       WHERE memory_type = 'episodic' AND is_compressed = 1
+                         AND summary LIKE 'Synthesized into %' AND length(summary) = 53"""
+                )
+            for stmt in _INDICES:
+                await conn.execute(stmt)
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -95,18 +138,32 @@ class Database:
         return self._conn
 
     async def execute(self, sql: str, params: tuple = ()) -> aiosqlite.Cursor:
-        return await self.conn.execute(sql, params)
+        async with self._lock:
+            return await self.conn.execute(sql, params)
 
     async def executemany(self, sql: str, params_list: list[tuple]) -> None:
-        await self.conn.executemany(sql, params_list)
+        async with self._lock:
+            await self.conn.executemany(sql, params_list)
 
     async def fetchall(self, sql: str, params: tuple = ()) -> list[aiosqlite.Row]:
-        async with self.conn.execute(sql, params) as cur:
+        async with self._lock, self.conn.execute(sql, params) as cur:
             return await cur.fetchall()
 
     async def fetchone(self, sql: str, params: tuple = ()) -> aiosqlite.Row | None:
-        async with self.conn.execute(sql, params) as cur:
+        async with self._lock, self.conn.execute(sql, params) as cur:
             return await cur.fetchone()
 
     async def commit(self) -> None:
-        await self.conn.commit()
+        async with self._lock:
+            await self.conn.commit()
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
+        async with self._lock:
+            try:
+                await self.conn.execute("BEGIN IMMEDIATE")
+                yield self.conn
+                await self.conn.commit()
+            except BaseException:
+                await self.conn.rollback()
+                raise

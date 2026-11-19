@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
 
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
@@ -65,13 +64,18 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="retrieve_memories",
             description=(
-                "Search an agent's memories by semantic similarity. "
-                "Returns ranked results with relevance scores."
+                "Search with semantic similarity, retention and importance. "
+                "Compressed results contain a summary. Use get_memory_source for the original."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "Search query"},
+                    "include_source": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Include the original content for compressed search results",
+                    },
                     "agent_id": {
                         "type": "string",
                         "description": "Agent whose memories to search (omit to search all)",
@@ -95,6 +99,15 @@ async def list_tools() -> list[Tool]:
                     },
                 },
                 "required": ["query"],
+            },
+        ),
+        Tool(
+            name="get_memory_source",
+            description="Fetch the original content and provenance for a memory ID.",
+            inputSchema={
+                "type": "object",
+                "properties": {"memory_id": {"type": "string", "description": "Memory ID"}},
+                "required": ["memory_id"],
             },
         ),
         Tool(
@@ -161,7 +174,10 @@ async def list_tools() -> list[Tool]:
             inputSchema={
                 "type": "object",
                 "properties": {
-                    "agent_id": {"type": "string", "description": "Agent whose memories to compress"},
+                    "agent_id": {
+                        "type": "string",
+                        "description": "Agent whose memories to compress",
+                    },
                 },
                 "required": ["agent_id"],
             },
@@ -203,6 +219,7 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                     k=int(arguments.get("k", 10)),
                     min_score=float(arguments.get("min_score", 0.0)),
                     memory_type=MemoryType(mt_raw) if mt_raw else None,
+                    include_source=arguments.get("include_source", False),
                 )
             )
             payload = [
@@ -218,6 +235,10 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 }
                 for r in results
             ]
+
+        elif name == "get_memory_source":
+            memory = await _store.get_by_id(arguments["memory_id"])
+            payload = memory.model_dump(mode="json") if memory else {"error": "Memory not found"}
 
         elif name == "delete_memory":
             deleted = await _store.delete(arguments["memory_id"])
@@ -252,7 +273,8 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
             payload = [
                 {
                     "id": m.id,
-                    "content": m.content[:200],
+                    "content": (m.summary or m.content)[:200] if m.superseded_by is None else None,
+                    "superseded_by": m.superseded_by,
                     "type": m.memory_type,
                     "importance": m.importance,
                     "access_count": m.access_count,
@@ -298,16 +320,15 @@ async def _main() -> None:
     db = Database()
     await db.connect()
 
-    embedder = Embedder()
-    await asyncio.to_thread(embedder.load)
-
-    _store = MemoryStore(db, embedder)
-    _retriever = Retriever(_store, embedder)
-    _compressor = Compressor(_store)
-
-    logger.info("MemoryMesh MCP server ready — listening on stdio")
-
     try:
+        embedder = Embedder()
+        await asyncio.to_thread(embedder.load)
+
+        _store = MemoryStore(db, embedder)
+        _retriever = Retriever(_store, embedder)
+        _compressor = Compressor(_store)
+
+        logger.info("MemoryMesh MCP server ready and listening on stdio")
         async with stdio_server() as (read_stream, write_stream):
             await server.run(
                 read_stream,

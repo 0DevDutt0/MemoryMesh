@@ -13,6 +13,7 @@ class SearchRequest(BaseModel):
     k: int = Field(default=10, ge=1, le=100)
     min_score: float = Field(default=0.0, ge=0.0, le=1.0)
     include_compressed: bool = True
+    include_source: bool = False
     recency_weight: float = Field(default=0.3, ge=0.0, le=1.0)
     importance_weight: float = Field(default=0.2, ge=0.0, le=1.0)
     semantic_weight: float = Field(default=0.5, ge=0.0, le=1.0)

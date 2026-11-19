@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
 
 from fastapi import FastAPI, Request
 
@@ -27,32 +27,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     db = Database()
     await db.connect()
 
-    embedder = Embedder()
-    await asyncio.to_thread(embedder.load)
+    try:
+        embedder = Embedder()
+        await asyncio.to_thread(embedder.load)
+        store = MemoryStore(db, embedder)
+        decay_engine = DecayEngine(store)
+        app.state.store = store
+        app.state.retriever = Retriever(store, embedder)
+        app.state.compressor = Compressor(store)
+        app.state.db = db
 
-    store = MemoryStore(db, embedder)
-    retriever = Retriever(store, embedder)
-    compressor = Compressor(store)
-    decay_engine = DecayEngine(store)
-
-    app.state.store = store
-    app.state.retriever = retriever
-    app.state.compressor = compressor
-    app.state.db = db
-
-    decay_engine.start()
-
-    logger.info("MemoryMesh ready")
-    yield
-
-    logger.info("MemoryMesh shutting down")
-    decay_engine.stop()
-    await db.close()
+        decay_engine.start()
+        try:
+            logger.info("MemoryMesh ready")
+            yield
+        finally:
+            logger.info("MemoryMesh shutting down")
+            decay_engine.stop()
+            await decay_engine.wait_stopped()
+    finally:
+        await db.close()
 
 
 app = FastAPI(
     title="MemoryMesh",
-    description="Plug-and-play persistent memory for AI agents. MCP-compatible.",
+    description="Local-first persistent memory for AI agents over REST and MCP.",
     version="0.1.0",
     lifespan=lifespan,
 )

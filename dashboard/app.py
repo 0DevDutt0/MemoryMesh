@@ -64,7 +64,7 @@ if page == "Search Explorer":
     with st.expander("Weight tuning"):
         c1, c2, c3 = st.columns(3)
         sem_w = c1.slider("Semantic", 0.0, 1.0, 0.5, 0.05)
-        rec_w = c2.slider("Recency", 0.0, 1.0, 0.3, 0.05)
+        rec_w = c2.slider("Retention", 0.0, 1.0, 0.3, 0.05)
         imp_w = c3.slider("Importance", 0.0, 1.0, 0.2, 0.05)
         k = st.slider("Results (k)", 1, 50, 10)
         min_score = st.slider("Min score", 0.0, 1.0, 0.0, 0.01)
@@ -107,10 +107,9 @@ if page == "Search Explorer":
                     col_a, col_b = st.columns([5, 1])
                     with col_a:
                         st.markdown(f"**{icon} Rank #{r['rank']}** — `{m['memory_type']}` — ID: `{m['id'][:8]}…`")
-                        content = m["summary"] if m["is_compressed"] and m["summary"] else m["content"]
                         if m["is_compressed"]:
                             st.caption("_(compressed)_")
-                        st.write(content)
+                        st.write(m["content"])
                     with col_b:
                         st.metric("Score", f"{score_pct}%")
                         st.caption(f"imp={m['importance']:.2f} | acc={m['access_count']}")

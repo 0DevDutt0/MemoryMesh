@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from threading import Lock
+
 import numpy as np
 
 from memorymesh.core.logging import get_logger
@@ -13,6 +15,7 @@ class Embedder:
 
         self._model_name = model_name or settings.embedding_model
         self._model = None
+        self._encode_lock = Lock()
         self.dimension: int = settings.embedding_dim
 
     def load(self) -> None:
@@ -28,11 +31,12 @@ class Embedder:
         """Return normalized float32 ndarray. Single text → (dim,). List → (N, dim)."""
         if self._model is None:
             raise RuntimeError("Embedder not loaded — call load() first")
-        result = self._model.encode(
-            text,
-            convert_to_numpy=True,
-            normalize_embeddings=True,
-        )
+        with self._encode_lock:
+            result = self._model.encode(
+                text,
+                convert_to_numpy=True,
+                normalize_embeddings=True,
+            )
         return result.astype(np.float32)
 
     def vector_to_bytes(self, vector: np.ndarray) -> bytes:

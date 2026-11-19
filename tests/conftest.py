@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -13,6 +15,17 @@ from memorymesh.memory.retriever import Retriever
 from memorymesh.memory.store import MemoryStore
 
 _EMBED_DIM = 1024
+
+
+@pytest.fixture
+def db_file():
+    with NamedTemporaryFile(prefix="memorymesh-test-", suffix=".db", dir=".", delete=False) as temp:
+        path = Path(temp.name).resolve()
+    try:
+        yield path
+    finally:
+        for suffix in ("", "-shm", "-wal"):
+            path.with_name(path.name + suffix).unlink(missing_ok=True)
 
 
 @pytest.fixture
@@ -72,7 +85,9 @@ async def decay_engine(store: MemoryStore) -> DecayEngine:
 def mock_groq_response():
     """Mock Groq API response for tier-1 compression."""
     response = MagicMock()
-    response.choices[0].message.content = "Compressed: user prefers concise responses and dark mode."
+    response.choices[
+        0
+    ].message.content = "Compressed: user prefers concise responses and dark mode."
     return response
 
 
@@ -80,5 +95,7 @@ def mock_groq_response():
 def mock_mistral_response():
     """Mock Mistral API response for tier-2 compression."""
     response = MagicMock()
-    response.choices[0].message.content = "Synthesized semantic memory covering multiple user events."
+    response.choices[
+        0
+    ].message.content = "Synthesized semantic memory covering multiple user events."
     return response

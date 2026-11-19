@@ -61,7 +61,7 @@ curl -X POST http://localhost:8000/v1/memories/ \
 curl -X POST http://localhost:8000/v1/memories/ \
   -H "Content-Type: application/json" \
   -d '{
-    "content": "The user'\''s name is Devdutt S. He is a software engineer based in Kochi, Kerala, India. His GitHub handle is 0DevDutt0.",
+    "content": "Avery works on an internal scheduling assistant for a fictional research lab.",
     "agent_id": "assistant-dev",
     "memory_type": "semantic",
     "importance": 0.95,
@@ -76,7 +76,7 @@ curl -X POST http://localhost:8000/v1/memories/ \
   "agent_id": "assistant-dev",
   "session_id": null,
   "memory_type": "semantic",
-  "content": "The user's name is Devdutt S. He is a software engineer based in Kochi, Kerala, India. His GitHub handle is 0DevDutt0.",
+  "content": "Avery works on an internal scheduling assistant for a fictional research lab.",
   "summary": null,
   "importance": 0.95,
   "access_count": 0,
@@ -168,7 +168,7 @@ curl -X POST http://localhost:8000/v1/memories/batch \
         "importance": 0.8
       },
       {
-        "content": "Devdutt prefers pytest with asyncio_mode=auto. He mocks LLM clients in tests to avoid API costs.",
+        "content": "Avery prefers pytest with asyncio_mode=auto and mocks provider clients in tests.",
         "agent_id": "assistant-dev",
         "memory_type": "preference",
         "importance": 0.75
@@ -310,10 +310,10 @@ curl -X POST "http://localhost:8000/v1/memories/agent/assistant-dev/graph?thresh
   "nodes": [
     {
       "id": "a1b2c3d4-...",
-      "label": "The user's name is Devdutt S…",
+      "label": "Avery works on an internal scheduling assistant…",
       "type": "semantic",
       "importance": 0.95,
-      "content": "The user's name is Devdutt S. He is a software engineer...",
+      "content": "Avery works on an internal scheduling assistant for a fictional research lab.",
       "decay_score": 0.998,
       "is_compressed": false
     }
@@ -388,7 +388,7 @@ curl -X POST "http://localhost:8000/v1/compress/agent/assistant-dev/tier2?max_me
 }
 ```
 
-Up to 10 oldest uncompressed episodic memories are merged into a single `semantic` memory with `importance=0.8`. Source memories are marked `is_compressed=true`.
+Up to 10 of the oldest eligible episodic memories are merged into a single `semantic` memory with `importance=0.8`. The original episodes remain available by ID. Search returns the synthesis and omits the superseded episodes.
 
 ---
 

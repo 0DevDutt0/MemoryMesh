@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from memorymesh.memory.retriever import Retriever
@@ -41,7 +43,7 @@ async def batch_create(body: BatchCreateRequest, request: Request) -> list[Memor
 async def list_agent_memories(
     agent_id: str,
     request: Request,
-    memory_type: MemoryType | None = Query(default=None),
+    memory_type: Annotated[MemoryType | None, Query()] = None,
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
 ) -> list[MemoryResponse]:

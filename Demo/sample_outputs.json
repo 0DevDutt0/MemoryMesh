@@ -11,7 +11,7 @@
     "agent_id": "demo-agent",
     "session_id": null,
     "memory_type": "semantic",
-    "content": "Devdutt S is a software engineer from Kochi, Kerala. GitHub: 0DevDutt0.",
+    "content": "Avery works on an internal scheduling assistant for a fictional research lab.",
     "summary": null,
     "importance": 0.95,
     "access_count": 0,
@@ -27,7 +27,7 @@
     "agent_id": "demo-agent",
     "session_id": "sess-abc123",
     "memory_type": "episodic",
-    "content": "On 2026-06-15 the user built MemoryMesh, a production-grade persistent memory server with MCP support.",
+    "content": "On 2026-06-15 Avery tested whether the scheduling assistant could recall preferences after a restart.",
     "summary": null,
     "importance": 0.9,
     "access_count": 0,
@@ -91,7 +91,7 @@
         "id": "a1b2c3d4-e5f6-7890-abcd-111222333444",
         "agent_id": "demo-agent",
         "memory_type": "semantic",
-        "content": "Devdutt S is a software engineer from Kochi, Kerala. GitHub: 0DevDutt0.",
+        "content": "Avery works on an internal scheduling assistant for a fictional research lab.",
         "importance": 0.95,
         "access_count": 1,
         "decay_score": 0.9982,
@@ -120,10 +120,10 @@
     "nodes": [
       {
         "id": "a1b2c3d4-e5f6-7890-abcd-111222333444",
-        "label": "Devdutt S is a software engineer from Koc…",
+        "label": "Avery works on an internal scheduling assistant…",
         "type": "semantic",
         "importance": 0.95,
-        "content": "Devdutt S is a software engineer from Kochi, Kerala. GitHub: 0DevDutt0.",
+        "content": "Avery works on an internal scheduling assistant for a fictional research lab.",
         "decay_score": 0.9982,
         "is_compressed": false
       },
@@ -132,7 +132,7 @@
         "label": "On 2026-06-15 the user built MemoryMesh,…",
         "type": "episodic",
         "importance": 0.9,
-        "content": "On 2026-06-15 the user built MemoryMesh, a production-grade persistent memory server.",
+        "content": "On 2026-06-15 Avery tested recall after a restart.",
         "decay_score": 0.9981,
         "is_compressed": false
       }
@@ -148,7 +148,7 @@
 
   "tier1_compression": {
     "memory_id": "3f8a1c2d-4e5b-6789-abcd-ef0123456789",
-    "summary": "User built MemoryMesh on 2026-06-15 — a production-grade persistent memory server with MCP compatibility, four memory types, and hierarchical compression."
+    "summary": "Avery tested persistent recall after restarting the scheduling assistant."
   },
 
   "tier2_compression": {

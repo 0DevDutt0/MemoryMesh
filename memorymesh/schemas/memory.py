@@ -36,6 +36,7 @@ class MemoryResponse(BaseModel):
     metadata: dict
     is_compressed: bool
     decay_score: float
+    superseded_by: str | None = None
 
     model_config = {"from_attributes": True}
 
