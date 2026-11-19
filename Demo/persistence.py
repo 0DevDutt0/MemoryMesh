@@ -104,7 +104,7 @@ def recall_via_mcp(db: Path, expected_id: str, real_model: bool) -> None:
             if request_id is None:
                 return {}
             try:
-                response_line = lines.get(timeout=180 if real_model else 90)
+                response_line = lines.get(timeout=180 if real_model else 300)
             except Empty as exc:
                 raise RuntimeError(f"MCP timed out during {method}.") from exc
             if response_line is None:
