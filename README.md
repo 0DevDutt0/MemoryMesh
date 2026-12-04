@@ -12,6 +12,8 @@ The demo below runs the REST app and a separate MCP process against the same dat
 
 ![Terminal capture of the offline MemoryMesh demo saving a preference over REST, restarting the API, and recalling the same memory over MCP](Demo/persistence.gif)
 
+Screenshots of every phase are in the [demo walkthrough](#demo-walkthrough).
+
 ## Quickstart
 
 Requires Python 3.11 or later. Run these commands from the repository root in your virtual environment.
@@ -79,6 +81,65 @@ On Windows, use the virtual environment’s `Scripts\python.exe` path and escape
 | `list_memories` | Browse previews and see which sources were superseded |
 | `get_memory_stats` | Inspect memory counts and average retention |
 | `compress_agent_memories` | Synthesize a batch of episodes with Tier 2 |
+
+## Demo walkthrough
+
+Every image below comes from a real run against an isolated database that holds synthetic memories only. The terminal windows are rendered from captured output.
+
+### Save, restart, recall
+
+`python -m Demo.persistence` saves a preference through the REST app, restarts the app on the same SQLite file, and then recalls the memory from a separate MCP process. The 8-character ID is the same in the REST and MCP lines.
+
+<details>
+<summary>The five stages, one capture each</summary>
+
+![Stage 1: the command and the demo banner](Demo/demo-01-start.png)
+
+![Stage 2: the REST app saves the preference and prints its ID](Demo/demo-02-rest-save.png)
+
+![Stage 3: the app restarts and returns the same memory ID](Demo/demo-03-restart.png)
+
+![Stage 4: a separate MCP process asks the question and recalls the same ID](Demo/demo-04-mcp-recall.png)
+
+![Stage 5: the PASS line, showing one memory survived a restart and crossed transports](Demo/demo-05-pass.png)
+
+</details>
+
+### REST API
+
+Start the API with `memorymesh-api` and open `/docs`. Swagger UI lists 14 operations under health, memories, compression and default.
+
+![Swagger UI listing the MemoryMesh endpoints](Demo/demo-06-swagger-ui.png)
+
+The quickstart search also runs from Swagger UI. For "How should I format my response?" the preference memory ranks first.
+
+![Swagger UI after executing POST /v1/memories/search, with the request body and a 200 response](Demo/demo-07-rest-search.png)
+
+### MCP
+
+A scripted MCP client starts `python -m memorymesh.mcp.server` over stdio against the same database. It lists the eight tools, then retrieves the top three memories for the same question. The first hit is the preference that the REST walkthrough script (`Demo/quickstart.py`) stored.
+
+![Transcript of an MCP session: initialize, tools/list, retrieve_memories and get_memory_stats](Demo/demo-08-mcp-session.png)
+
+### Dashboard
+
+Start it with `streamlit run dashboard/app.py` while the API is running.
+
+**Search Explorer** runs the same query with adjustable weights and has a form for storing new memories.
+
+![Dashboard Search Explorer showing ranked results for the query](Demo/demo-09-dashboard-search.png)
+
+**Memory Graph** draws one node per memory. Color shows the memory type, size follows importance, and an edge joins two memories whose cosine similarity reaches the threshold (0.55 here).
+
+![Dashboard Memory Graph with 11 nodes, 11 edges and a color legend](Demo/demo-10-dashboard-graph.png)
+
+**Compression Monitor** lists each compression with the model used and the original text. This capture follows one Tier 1 run on a long memory, using `allam-2-7b` on Groq through `GROQ_MODEL_TIER1`.
+
+![Dashboard Compression Monitor with one Tier 1 entry expanded](Demo/demo-11-dashboard-compression.png)
+
+**Decay Visualizer** plots a retention curve for each memory type from the importance, access count and decay rate you choose, with a stability table underneath.
+
+![Dashboard Decay Visualizer with four retention curves and a stability table](Demo/demo-12-dashboard-decay.png)
 
 ## How it works
 
