@@ -34,8 +34,7 @@ async def search_memories(body: SearchRequest, request: Request) -> list[SearchR
 
 @router.post("/batch", response_model=list[MemoryResponse], status_code=201)
 async def batch_create(body: BatchCreateRequest, request: Request) -> list[MemoryResponse]:
-    store = _store(request)
-    return [await store.create(m) for m in body.memories]
+    return await _store(request).create_batch(body.memories)
 
 
 # /agent/{agent_id} MUST be registered before /{memory_id}

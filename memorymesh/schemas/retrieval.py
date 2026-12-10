@@ -9,6 +9,13 @@ from memorymesh.schemas.memory import MemoryResponse
 class SearchRequest(BaseModel):
     query: str = Field(..., min_length=1)
     agent_id: str | None = None
+    session_id: str | None = Field(
+        default=None,
+        description="Match this exact session, including sources superseded by agent-wide synthesis.",
+    )
+    read_only: bool = Field(
+        default=False, description="Search without recording accesses or refreshing retention."
+    )
     memory_type: MemoryType | None = None
     k: int = Field(default=10, ge=1, le=100)
     min_score: float = Field(default=0.0, ge=0.0, le=1.0)

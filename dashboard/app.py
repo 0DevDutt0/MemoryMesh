@@ -55,11 +55,19 @@ if page == "Search Explorer":
     st.title("🔍 Search Explorer")
     st.caption("Test hybrid semantic retrieval interactively.")
 
-    col1, col2 = st.columns([3, 1])
+    col1, col2, col3 = st.columns([2, 1, 1])
     with col1:
         query = st.text_input("Query", placeholder="What does the user prefer?")
     with col2:
         agent_id = _agent_id_input("se_agent")
+    with col3:
+        session_id = st.text_input("Session ID", placeholder="All sessions")
+
+    read_only = st.checkbox(
+        "Read-only search",
+        value=True,
+        help="Preview results without logging access or refreshing retention.",
+    )
 
     with st.expander("Weight tuning"):
         c1, c2, c3 = st.columns(3)
@@ -76,6 +84,8 @@ if page == "Search Explorer":
         payload: dict = {
             "query": query,
             "agent_id": agent_id,
+            "session_id": session_id or None,
+            "read_only": read_only,
             "k": k,
             "min_score": min_score,
             "semantic_weight": sem_w,
@@ -122,6 +132,7 @@ if page == "Search Explorer":
         store_agent = mc1.text_input("Agent ID", value="default-agent")
         store_type = mc2.selectbox("Type", ["episodic", "semantic", "procedural", "preference"])
         store_imp = mc3.slider("Importance", 0.0, 1.0, 0.5)
+        store_session = st.text_input("Session ID (optional)", key="store_session")
         submitted = st.form_submit_button("Store memory")
 
     if submitted and content:
@@ -131,6 +142,7 @@ if page == "Search Explorer":
                 json={
                     "content": content,
                     "agent_id": store_agent,
+                    "session_id": store_session or None,
                     "memory_type": store_type,
                     "importance": store_imp,
                 },

@@ -22,18 +22,28 @@ from memorymesh.core.config import settings
 from memorymesh.memory.embedder import Embedder
 
 AGENT = "demo-agent"
+SESSION = "demo-session"
 PREFERENCE = "The user prefers concise bullet points."
 DISTRACTOR = "The office kitchen closes at six."
 QUERY = "How should I format my response?"
 
 
-def demo_encode(self: Embedder, text: str) -> np.ndarray:
+def demo_encode(self: Embedder, text: str | list[str]) -> np.ndarray:
     """A fixed pair of vectors for the demo's synthetic preference and distractor."""
-    return np.array([1, 0] if text in {PREFERENCE, QUERY} else [0, 1], dtype=np.float32)
+    inputs = [text] if isinstance(text, str) else text
+    vectors = np.array(
+        [[1, 0] if item in {PREFERENCE, QUERY} else [0, 1] for item in inputs],
+        dtype=np.float32,
+    )
+    return vectors[0] if isinstance(text, str) else vectors
 
 
 def offline_model():
-    return patch.multiple(Embedder, load=lambda self: None, encode=demo_encode)
+    def load(embedder: Embedder) -> None:
+        embedder.model_name = "memorymesh-demo-offline"
+        embedder.dimension = 2
+
+    return patch.multiple(Embedder, load=load, encode=demo_encode)
 
 
 async def save_and_restart(db: Path) -> str:
@@ -43,13 +53,26 @@ async def save_and_restart(db: Path) -> str:
             app.router.lifespan_context(app),
             httpx.AsyncClient(transport=transport, base_url="http://memorymesh") as client,
         ):
-            for content, kind in [(DISTRACTOR, "semantic"), (PREFERENCE, "preference")]:
-                stored = await client.post(
-                    "/v1/memories/",
-                    json={"agent_id": AGENT, "memory_type": kind, "content": content},
-                )
-                stored.raise_for_status()
-            memory_id = stored.json()["id"]
+            stored = await client.post(
+                "/v1/memories/batch",
+                json={
+                    "memories": [
+                        {
+                            "agent_id": AGENT,
+                            "session_id": session_id,
+                            "memory_type": kind,
+                            "content": content,
+                        }
+                        for content, kind, session_id in [
+                            (DISTRACTOR, "semantic", SESSION),
+                            (PREFERENCE, "preference", SESSION),
+                            (PREFERENCE, "preference", "other-session"),
+                        ]
+                    ]
+                },
+            )
+            stored.raise_for_status()
+            memory_id = stored.json()[1]["id"]
             print(f"[REST] Saved {memory_id[:8]}: {PREFERENCE}", flush=True)
 
         async with (
@@ -129,7 +152,14 @@ def recall_via_mcp(db: Path, expected_id: str, real_model: bool) -> None:
                 "tools/call",
                 {
                     "name": "retrieve_memories",
-                    "arguments": {"agent_id": AGENT, "query": QUERY, "k": 1},
+                    "arguments": {
+                        "agent_id": AGENT,
+                        "session_id": SESSION,
+                        "read_only": True,
+                        "query": QUERY,
+                        "k": 3,
+                        "min_score": 0.0,
+                    },
                 },
                 2,
             )
@@ -137,11 +167,22 @@ def recall_via_mcp(db: Path, expected_id: str, real_model: bool) -> None:
                 raise RuntimeError("The MCP retrieval tool returned an error.")
             results = json.loads(found["content"][0]["text"])
             if (
-                not results
+                len(results) != 2
                 or results[0]["id"] != expected_id
                 or results[0]["content"] != PREFERENCE
+                or results[1]["content"] != DISTRACTOR
             ):
-                raise RuntimeError("MCP did not rank the stored preference first.")
+                raise RuntimeError("MCP did not rank the preference first within the session.")
+            source = request(
+                "tools/call",
+                {"name": "get_memory_source", "arguments": {"memory_id": expected_id}},
+                3,
+            )
+            if source.get("isError"):
+                raise RuntimeError("MCP could not read the original memory.")
+            memory = json.loads(source["content"][0]["text"])
+            if memory["access_count"] != 0:
+                raise RuntimeError("Read-only search changed the access count.")
             print(f"[MCP] Asked: {QUERY}", flush=True)
             print(f"[MCP] Recalled {results[0]['id'][:8]}: {results[0]['content']}", flush=True)
         finally:

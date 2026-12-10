@@ -7,6 +7,7 @@ from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import httpx
+import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from memorymesh.api.main import app
@@ -81,6 +82,128 @@ async def test_rest_and_mcp_share_persisted_compact_context(
                 assert json.loads(mcp_source.content[0].text)["content"] == original
     finally:
         await db.close()
+
+
+async def test_rest_batch_rolls_back_and_can_be_retried(db_file, mock_embedder, monkeypatch):
+    monkeypatch.setattr(settings, "db_path", str(db_file))
+    body = {
+        "memories": [
+            {"agent_id": "batch-a", "content": "keep this memory", "metadata": {"order": 1}},
+            {"agent_id": "batch-b", "content": "reject this memory", "memory_type": "semantic"},
+        ]
+    }
+    with patch("memorymesh.api.main.Embedder", return_value=mock_embedder):
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+                base_url="http://memorymesh",
+            ) as api,
+        ):
+            db = app.state.db
+            async with db.transaction() as conn:
+                await conn.execute(
+                    """CREATE TRIGGER reject_second_memory BEFORE INSERT ON memories
+                       WHEN NEW.content = 'reject this memory'
+                       BEGIN SELECT RAISE(ABORT, 'test batch failure'); END"""
+                )
+
+            failed = await api.post("/v1/memories/batch", json=body)
+            assert failed.status_code == 500
+            assert await db.fetchall("SELECT id FROM memories") == []
+            assert await db.fetchall("SELECT memory_id FROM embeddings") == []
+
+            async with db.transaction() as conn:
+                await conn.execute("DROP TRIGGER reject_second_memory")
+
+            mock_embedder.encode.reset_mock()
+            created = await api.post("/v1/memories/batch", json=body)
+            assert created.status_code == 201
+            mock_embedder.encode.assert_called_once_with(["keep this memory", "reject this memory"])
+            memories = created.json()
+            assert [memory["agent_id"] for memory in memories] == ["batch-a", "batch-b"]
+            assert memories[0]["metadata"] == {"order": 1}
+            assert memories[1]["memory_type"] == "semantic"
+            for memory in memories:
+                saved = await api.get(f"/v1/memories/{memory['id']}")
+                assert saved.json() == memory
+            assert {
+                row["memory_id"] for row in await db.fetchall("SELECT memory_id FROM embeddings")
+            } == {memory["id"] for memory in memories}
+
+
+async def test_rest_and_mcp_refuse_different_embedding_model(db_file, mock_embedder, monkeypatch):
+    monkeypatch.setattr(settings, "db_path", str(db_file))
+    with patch("memorymesh.api.main.Embedder", return_value=mock_embedder):
+        async with app.router.lifespan_context(app):
+            pass
+        mock_embedder.model_name = "different-model-with-same-dimension"
+        with pytest.raises(RuntimeError, match="Database uses embedding model 'memorymesh-test'"):
+            async with app.router.lifespan_context(app):
+                pytest.fail("REST started with a different model")
+
+    with (
+        patch("memorymesh.memory.embedder.Embedder", return_value=mock_embedder),
+        patch.object(mcp_server, "stdio_server") as stdio,
+        pytest.raises(RuntimeError, match="Database uses embedding model 'memorymesh-test'"),
+    ):
+        await mcp_server._main()
+    stdio.assert_not_called()
+
+
+async def test_rest_and_mcp_support_read_only_session_recall(mock_embedder, monkeypatch):
+    monkeypatch.setattr(settings, "db_path", ":memory:")
+    body = {
+        "memories": [
+            {"agent_id": "a", "session_id": "chat-1", "content": "match"},
+            {"agent_id": "a", "session_id": "chat-2", "content": "other session"},
+            {"agent_id": "a", "content": "no session"},
+            {"agent_id": "b", "session_id": "chat-1", "content": "other agent"},
+        ]
+    }
+    route = "/v1/memories/"
+    search = {"agent_id": "a", "session_id": "chat-1", "query": "match"}
+    with patch("memorymesh.api.main.Embedder", return_value=mock_embedder):
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://memorymesh"
+            ) as api,
+        ):
+            created = await api.post(f"{route}batch", json=body)
+            assert created.status_code == 201
+            memory_id = created.json()[0]["id"]
+            db = app.state.db
+            async with db.transaction() as conn:
+                await conn.execute(
+                    "UPDATE memories SET last_accessed = '2000-01-01', decay_score = 0.25 "
+                    "WHERE id = ?",
+                    (memory_id,),
+                )
+            before = (await api.get(route + memory_id)).json()
+
+            results = await api.post(f"{route}search", json={**search, "read_only": True})
+            assert results.status_code == 200
+            assert [hit["memory"]["id"] for hit in results.json()] == [memory_id]
+            with patch.multiple(mcp_server, _store=app.state.store, _retriever=app.state.retriever):
+                async with create_connected_server_and_client_session(mcp_server.server) as session:
+                    results = await session.call_tool(
+                        "retrieve_memories", {**search, "read_only": True}
+                    )
+                    assert not results.isError
+                    assert [hit["id"] for hit in json.loads(results.content[0].text)] == [memory_id]
+
+            assert (await api.get(route + memory_id)).json() == before
+            assert await db.fetchall("SELECT * FROM access_log") == []
+
+            results = await api.post(f"{route}search", json=search)
+            assert results.status_code == 200
+            after = (await api.get(route + memory_id)).json()
+            assert after["access_count"] == before["access_count"] + 1
+            assert after["last_accessed"] > before["last_accessed"]
+            assert after["decay_score"] == 1.0
+            (access,) = await db.fetchall("SELECT memory_id, query_used FROM access_log")
+            assert tuple(access) == (memory_id, "match")
 
 
 def test_json_formatter_handles_timestamps_and_exception_logging():

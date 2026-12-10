@@ -45,6 +45,29 @@ class MemoryStore:
         assert result is not None
         return result
 
+    async def create_batch(self, memories: list[MemoryCreate]) -> list[MemoryResponse]:
+        if not memories:
+            return []
+
+        vectors = await asyncio.to_thread(
+            self._embedder.encode, [memory.content for memory in memories]
+        )
+        vector_blobs = [self._embedder.vector_to_bytes(vector) for vector in vectors]
+        async with self._db.transaction() as conn:
+            memory_ids = [
+                await self.insert_memory(conn, memory, vector_blob)
+                for memory, vector_blob in zip(memories, vector_blobs, strict=True)
+            ]
+            placeholders = ", ".join("?" for _ in memory_ids)
+            async with conn.execute(
+                f"SELECT * FROM memories WHERE id IN ({placeholders})", memory_ids
+            ) as cursor:
+                by_id = {row["id"]: _row_to_response(row) for row in await cursor.fetchall()}
+            results = [by_id[memory_id] for memory_id in memory_ids]
+
+        logger.info("Memory batch created", extra={"count": len(results)})
+        return results
+
     async def encode_blob(self, content: str) -> bytes:
         vector = await asyncio.to_thread(self._embedder.encode, content)
         return self._embedder.vector_to_bytes(vector)
@@ -194,10 +217,21 @@ class MemoryStore:
                 )
 
     async def search_candidates(
-        self, agent_id: str | None, memory_type: MemoryType | None, include_compressed: bool
+        self,
+        agent_id: str | None,
+        memory_type: MemoryType | None,
+        include_compressed: bool,
+        *,
+        session_id: str | None = None,
     ) -> list[aiosqlite.Row]:
-        filters = ["m.superseded_by IS NULL"]
+        filters = []
         params = []
+        if session_id is None:
+            filters.append("m.superseded_by IS NULL")
+        else:
+            # Agent-wide syntheses have no session. Keep their sources available in session recall.
+            filters.append("m.session_id = ?")
+            params.append(session_id)
         if agent_id is not None:
             filters.append("m.agent_id = ?")
             params.append(agent_id)
@@ -211,6 +245,14 @@ class MemoryStore:
             "FROM memories m JOIN embeddings e ON m.id = e.memory_id "
             f"WHERE {' AND '.join(filters)} ORDER BY m.created_at, m.id",
             tuple(params),
+        )
+
+    async def graph_candidates(self, agent_id: str) -> list[aiosqlite.Row]:
+        return await self._db.fetchall(
+            "SELECT m.id, m.content, m.memory_type, m.importance, m.decay_score, "
+            "m.is_compressed, e.vector FROM memories m JOIN embeddings e ON m.id = e.memory_id "
+            "WHERE m.agent_id = ? ORDER BY m.last_accessed DESC, m.id LIMIT 1000",
+            (agent_id,),
         )
 
     async def load_all_embeddings(
@@ -228,9 +270,7 @@ class MemoryStore:
             rows = await self._db.fetchall("SELECT memory_id, vector FROM embeddings")
 
         if not rows:
-            from memorymesh.core.config import settings
-
-            return np.empty((0, settings.embedding_dim), dtype=np.float32), []
+            return np.empty((0, self._embedder.dimension), dtype=np.float32), []
 
         ids = [r["memory_id"] for r in rows]
         vectors = np.vstack([self._embedder.bytes_to_vector(r["vector"]) for r in rows])

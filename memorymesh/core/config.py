@@ -20,6 +20,7 @@ class Settings(BaseSettings):
 
     embedding_model: str = "BAAI/bge-large-en-v1.5"
     embedding_dim: int = 1024
+    adopt_legacy_embeddings: bool = False
 
     compress_age_days: float = Field(default=7.0, ge=0)
     compress_cluster_size: int = Field(default=20, ge=3, le=100)

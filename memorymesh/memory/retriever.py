@@ -48,7 +48,10 @@ class Retriever:
 
     async def search(self, request: SearchRequest) -> list[SearchResult]:
         rows = await self._store.search_candidates(
-            request.agent_id, request.memory_type, request.include_compressed
+            request.agent_id,
+            request.memory_type,
+            request.include_compressed,
+            session_id=request.session_id,
         )
         if not rows:
             return []
@@ -82,50 +85,65 @@ class Retriever:
             if score < request.min_score or len(results) == request.k:
                 break
             memory = await self._store.get_by_id(memory_id)
-            if memory is None or memory.superseded_by is not None:
+            if memory is None:
+                continue
+            if request.session_id is None and memory.superseded_by is not None:
                 continue
             if not request.include_compressed and memory.is_compressed:
                 continue
             if not request.include_source and memory.is_compressed and memory.summary:
                 memory = memory.model_copy(update={"content": memory.summary, "summary": None})
-            await self._store.record_access(memory_id, request.agent_id or "system", request.query)
+            if not request.read_only:
+                await self._store.record_access(
+                    memory_id, request.agent_id or "system", request.query
+                )
             results.append(
                 SearchResult(memory=memory, score=round(score, 6), rank=len(results) + 1)
             )
         return results
 
     async def get_graph(self, agent_id: str, threshold: float = 0.8) -> GraphResponse:
-        matrix, ids = await self._store.load_all_embeddings(agent_id)
-        memories = await self._store.list_by_agent(agent_id, limit=1000)
-
-        id_set = set(ids)
+        rows = await self._store.graph_candidates(agent_id)
         nodes = [
             GraphNode(
-                id=m.id,
-                label=m.content[:60] + ("…" if len(m.content) > 60 else ""),
-                type=m.memory_type.value,
-                importance=m.importance,
-                content=m.content,
-                decay_score=m.decay_score,
-                is_compressed=m.is_compressed,
+                id=row["id"],
+                label=row["content"][:60] + ("…" if len(row["content"]) > 60 else ""),
+                type=row["memory_type"],
+                importance=row["importance"],
+                content=row["content"],
+                decay_score=row["decay_score"],
+                is_compressed=bool(row["is_compressed"]),
             )
-            for m in memories
-            if m.id in id_set
+            for row in rows
         ]
+        if len(nodes) < 2:
+            return GraphResponse(nodes=nodes, edges=[])
+
+        edges = await asyncio.to_thread(
+            self._graph_edges,
+            [node.id for node in nodes],
+            [row["vector"] for row in rows],
+            threshold,
+        )
+        return GraphResponse(nodes=nodes, edges=edges)
+
+    def _graph_edges(
+        self, ids: list[str], vectors: list[bytes], threshold: float
+    ) -> list[GraphEdge]:
+        matrix = np.vstack([self._embedder.bytes_to_vector(vector) for vector in vectors])
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+        normalized = matrix / np.where(norms == 0, 1.0, norms)
+        similarities = normalized @ normalized.T
 
         edges: list[GraphEdge] = []
-        if matrix.shape[0] >= 2:
-            norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-            norms = np.where(norms == 0, 1.0, norms)
-            normed = matrix / norms
-            sim = normed @ normed.T
-
-            for i in range(len(ids)):
-                for j in range(i + 1, len(ids)):
-                    weight = float(sim[i, j])
-                    if weight >= threshold:
-                        edges.append(
-                            GraphEdge(source=ids[i], target=ids[j], weight=round(weight, 4))
-                        )
-
-        return GraphResponse(nodes=nodes, edges=edges)
+        for i, source in enumerate(ids[:-1]):
+            weights = similarities[i, i + 1 :].astype(float)
+            for offset in np.flatnonzero(weights >= threshold):
+                edges.append(
+                    GraphEdge(
+                        source=source,
+                        target=ids[i + 1 + offset],
+                        weight=round(float(weights[offset]), 4),
+                    )
+                )
+        return edges

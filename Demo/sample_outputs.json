@@ -1,9 +1,9 @@
 {
-  "_note": "Representative outputs from a live MemoryMesh session. UUIDs are shortened for readability.",
+  "_note": "Illustrative responses using synthetic memories. Search scores depend on the model and the time since last access.",
 
   "health": {
     "status": "ok",
-    "ts": "2026-06-15T14:00:00.123456"
+    "ts": "2026-06-15T14:00:00.123456+00:00"
   },
 
   "store_semantic": {
@@ -19,7 +19,8 @@
     "created_at": "2026-06-15T14:01:00.000000",
     "metadata": { "category": "identity" },
     "is_compressed": false,
-    "decay_score": 1.0
+    "decay_score": 1.0,
+    "superseded_by": null
   },
 
   "store_episodic": {
@@ -35,7 +36,8 @@
     "created_at": "2026-06-15T14:02:00.000000",
     "metadata": { "project": "MemoryMesh", "date": "2026-06-15" },
     "is_compressed": false,
-    "decay_score": 1.0
+    "decay_score": 1.0,
+    "superseded_by": null
   },
 
   "store_procedural": {
@@ -43,7 +45,7 @@
     "agent_id": "demo-agent",
     "session_id": null,
     "memory_type": "procedural",
-    "content": "To launch MemoryMesh: pip install -e '.[dev]', then uvicorn memorymesh.api.main:app --reload",
+    "content": "To launch MemoryMesh, install it with python -m pip install -e . and run memorymesh-api.",
     "summary": null,
     "importance": 0.85,
     "access_count": 0,
@@ -51,7 +53,8 @@
     "created_at": "2026-06-15T14:03:00.000000",
     "metadata": { "category": "setup" },
     "is_compressed": false,
-    "decay_score": 1.0
+    "decay_score": 1.0,
+    "superseded_by": null
   },
 
   "store_preference": {
@@ -67,7 +70,8 @@
     "created_at": "2026-06-15T14:04:00.000000",
     "metadata": { "category": "style" },
     "is_compressed": false,
-    "decay_score": 1.0
+    "decay_score": 1.0,
+    "superseded_by": null
   },
 
   "search_results": [
@@ -75,13 +79,18 @@
       "memory": {
         "id": "c3d4e5f6-a7b8-9012-cdef-333444555666",
         "agent_id": "demo-agent",
+        "session_id": null,
         "memory_type": "preference",
         "content": "The user prefers concise answers, dark mode UI, Python over JavaScript, asyncio over threading.",
         "importance": 0.8,
-        "access_count": 1,
+        "access_count": 0,
+        "last_accessed": "2026-06-15T14:04:00.000000",
+        "created_at": "2026-06-15T14:04:00.000000",
+        "metadata": { "category": "style" },
         "decay_score": 0.9981,
         "is_compressed": false,
-        "summary": null
+        "summary": null,
+        "superseded_by": null
       },
       "score": 0.821406,
       "rank": 1
@@ -90,16 +99,44 @@
       "memory": {
         "id": "a1b2c3d4-e5f6-7890-abcd-111222333444",
         "agent_id": "demo-agent",
+        "session_id": null,
         "memory_type": "semantic",
         "content": "Avery works on an internal scheduling assistant for a fictional research lab.",
         "importance": 0.95,
-        "access_count": 1,
+        "access_count": 0,
+        "last_accessed": "2026-06-15T14:01:00.000000",
+        "created_at": "2026-06-15T14:01:00.000000",
+        "metadata": { "category": "identity" },
         "decay_score": 0.9982,
         "is_compressed": false,
-        "summary": null
+        "summary": null,
+        "superseded_by": null
       },
       "score": 0.712340,
       "rank": 2
+    }
+  ],
+
+  "read_only_session_search": [
+    {
+      "memory": {
+        "id": "3f8a1c2d-4e5b-6789-abcd-ef0123456789",
+        "agent_id": "assistant-dev",
+        "session_id": "sess-abc123",
+        "memory_type": "episodic",
+        "content": "On 15 June 2026, the user asked about async Python patterns and preferred asyncio over threading.",
+        "summary": null,
+        "importance": 0.7,
+        "access_count": 1,
+        "last_accessed": "2026-06-15T14:05:00.000000",
+        "created_at": "2026-06-15T14:01:00.000000",
+        "metadata": { "topic": "python", "session_date": "2026-06-15" },
+        "is_compressed": false,
+        "decay_score": 1.0,
+        "superseded_by": null
+      },
+      "score": 0.831275,
+      "rank": 1
     }
   ],
 
@@ -120,7 +157,7 @@
     "nodes": [
       {
         "id": "a1b2c3d4-e5f6-7890-abcd-111222333444",
-        "label": "Avery works on an internal scheduling assistant…",
+        "label": "Avery works on an internal scheduling assistant for a fictio…",
         "type": "semantic",
         "importance": 0.95,
         "content": "Avery works on an internal scheduling assistant for a fictional research lab.",
@@ -129,10 +166,10 @@
       },
       {
         "id": "3f8a1c2d-4e5b-6789-abcd-ef0123456789",
-        "label": "On 2026-06-15 the user built MemoryMesh,…",
+        "label": "On 2026-06-15 Avery tested whether the scheduling assistant …",
         "type": "episodic",
         "importance": 0.9,
-        "content": "On 2026-06-15 Avery tested recall after a restart.",
+        "content": "On 2026-06-15 Avery tested whether the scheduling assistant could recall preferences after a restart.",
         "decay_score": 0.9981,
         "is_compressed": false
       }
@@ -158,11 +195,11 @@
 
   "decay_score_table": [
     { "days_since_access": 0,  "type": "episodic",   "importance": 0.5, "accesses": 0,  "score": 1.000 },
-    { "days_since_access": 7,  "type": "episodic",   "importance": 0.5, "accesses": 0,  "score": 0.703 },
-    { "days_since_access": 7,  "type": "semantic",   "importance": 0.5, "accesses": 0,  "score": 0.837 },
+    { "days_since_access": 7,  "type": "episodic",   "importance": 0.5, "accesses": 0,  "score": 0.627 },
+    { "days_since_access": 7,  "type": "semantic",   "importance": 0.5, "accesses": 0,  "score": 0.792 },
     { "days_since_access": 30, "type": "episodic",   "importance": 0.5, "accesses": 0,  "score": 0.135 },
-    { "days_since_access": 30, "type": "procedural", "importance": 0.9, "accesses": 10, "score": 0.912 },
-    { "days_since_access": 90, "type": "semantic",   "importance": 0.9, "accesses": 20, "score": 0.831 },
-    { "days_since_access": 90, "type": "episodic",   "importance": 0.3, "accesses": 1,  "score": 0.003 }
+    { "days_since_access": 30, "type": "procedural", "importance": 0.9, "accesses": 10, "score": 0.787 },
+    { "days_since_access": 90, "type": "semantic",   "importance": 0.9, "accesses": 20, "score": 0.391 },
+    { "days_since_access": 90, "type": "episodic",   "importance": 0.3, "accesses": 1,  "score": 0.006 }
   ]
 }

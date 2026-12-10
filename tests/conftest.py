@@ -32,6 +32,7 @@ def db_file():
 def mock_embedder() -> Embedder:
     """Mock Embedder returning deterministic 1024-dim float32 unit vectors."""
     embedder = MagicMock(spec=Embedder)
+    embedder.model_name = "memorymesh-test"
     embedder.dimension = _EMBED_DIM
 
     def fake_encode(text, **kwargs):

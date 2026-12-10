@@ -30,6 +30,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         embedder = Embedder()
         await asyncio.to_thread(embedder.load)
+        await db.verify_embedding_model(
+            embedder.model_name, embedder.dimension, adopt_legacy=settings.adopt_legacy_embeddings
+        )
         store = MemoryStore(db, embedder)
         decay_engine = DecayEngine(store)
         app.state.store = store

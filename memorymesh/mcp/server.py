@@ -15,6 +15,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
 
+from memorymesh.core.config import settings
 from memorymesh.core.logging import get_logger, setup_logging
 
 logger = get_logger(__name__)
@@ -79,6 +80,15 @@ async def list_tools() -> list[Tool]:
                     "agent_id": {
                         "type": "string",
                         "description": "Agent whose memories to search (omit to search all)",
+                    },
+                    "session_id": {
+                        "type": "string",
+                        "description": "Match this session, including episodes superseded by synthesis",
+                    },
+                    "read_only": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Search without recording accesses or refreshing retention",
                     },
                     "k": {
                         "type": "integer",
@@ -216,6 +226,8 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 SearchRequest(
                     query=arguments["query"],
                     agent_id=arguments.get("agent_id"),
+                    session_id=arguments.get("session_id"),
+                    read_only=arguments.get("read_only", False),
                     k=int(arguments.get("k", 10)),
                     min_score=float(arguments.get("min_score", 0.0)),
                     memory_type=MemoryType(mt_raw) if mt_raw else None,
@@ -323,6 +335,9 @@ async def _main() -> None:
     try:
         embedder = Embedder()
         await asyncio.to_thread(embedder.load)
+        await db.verify_embedding_model(
+            embedder.model_name, embedder.dimension, adopt_legacy=settings.adopt_legacy_embeddings
+        )
 
         _store = MemoryStore(db, embedder)
         _retriever = Retriever(_store, embedder)

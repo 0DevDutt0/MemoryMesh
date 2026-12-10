@@ -196,7 +196,9 @@ async def test_age_based_pass_merges_tier1_sources(
         original = (
             f"Synthetic event {i} about the user preferring brief responses and a dark interface."
         )
-        remembered = await store.create(MemoryCreate(content=original, agent_id=agent))
+        remembered = await store.create(
+            MemoryCreate(content=original, agent_id=agent, session_id=f"session-{i % 2}")
+        )
         source_ids.append(remembered.id)
     async with store._db.transaction() as conn:
         await conn.execute(
@@ -220,6 +222,12 @@ async def test_age_based_pass_merges_tier1_sources(
         SearchRequest(query="the user's preferences", agent_id=agent)
     )
     assert set(summary.memory.metadata["compressed_from"]) == set(source_ids)
+    session_results = await retriever.search(
+        SearchRequest(
+            query="the user's preferences", agent_id=agent, session_id="session-1", read_only=True
+        )
+    )
+    assert [hit.memory.id for hit in session_results] == [source_ids[1]]
     source = await store.get_by_id(source_ids[0])
     assert source is not None and source.superseded_by == summary.memory.id
     assert len(await store.get_compression_log()) == 6

@@ -38,6 +38,14 @@ CREATE TABLE IF NOT EXISTS embeddings (
 )
 """
 
+_CREATE_EMBEDDING_MODEL = """
+CREATE TABLE IF NOT EXISTS embedding_model (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    model_name TEXT NOT NULL,
+    dimension INTEGER NOT NULL CHECK (dimension > 0)
+)
+"""
+
 _CREATE_COMPRESSION_LOG = """
 CREATE TABLE IF NOT EXISTS compression_log (
     id TEXT PRIMARY KEY,
@@ -60,6 +68,8 @@ CREATE TABLE IF NOT EXISTS access_log (
 
 _INDICES = [
     "CREATE INDEX IF NOT EXISTS idx_memories_agent ON memories(agent_id)",
+    "CREATE INDEX IF NOT EXISTS idx_memories_session ON memories(session_id, agent_id) "
+    "WHERE session_id IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS idx_memories_type ON memories(memory_type)",
     "CREATE INDEX IF NOT EXISTS idx_memories_created ON memories(created_at)",
     "CREATE INDEX IF NOT EXISTS idx_access_log_memory ON access_log(memory_id)",
@@ -94,6 +104,7 @@ class Database:
             for stmt in (
                 _CREATE_MEMORIES,
                 _CREATE_EMBEDDINGS,
+                _CREATE_EMBEDDING_MODEL,
                 _CREATE_COMPRESSION_LOG,
                 _CREATE_ACCESS_LOG,
             ):
@@ -125,6 +136,49 @@ class Database:
                 )
             for stmt in _INDICES:
                 await conn.execute(stmt)
+
+    async def verify_embedding_model(
+        self, model_name: str, dimension: int, *, adopt_legacy: bool = False
+    ) -> None:
+        # Serialize the first registration across REST and MCP before either can serve requests.
+        async with self.transaction() as conn:
+            async with conn.execute(
+                "SELECT model_name, dimension FROM embedding_model WHERE id = 1"
+            ) as cursor:
+                stored = await cursor.fetchone()
+            if stored is not None:
+                if (stored["model_name"], stored["dimension"]) != (model_name, dimension):
+                    raise RuntimeError(
+                        f"Database uses embedding model {stored['model_name']!r} "
+                        f"({stored['dimension']} dimensions), but the loaded model is "
+                        f"{model_name!r} ({dimension} dimensions). Use the original model or "
+                        "set DB_PATH to a new database."
+                    )
+                return
+
+            async with conn.execute(
+                "SELECT MIN(length(vector)), MAX(length(vector)) FROM embeddings"
+            ) as cursor:
+                min_size, max_size = await cursor.fetchone()
+            if min_size is not None:
+                # Embeddings are stored as float32, so each component occupies four bytes.
+                if min_size != dimension * 4 or max_size != dimension * 4:
+                    raise RuntimeError(
+                        f"Legacy database contains embeddings incompatible with the "
+                        f"{dimension}-dimensional model {model_name!r}. "
+                        "Use the original model or set DB_PATH to a new database."
+                    )
+                if not adopt_legacy:
+                    raise RuntimeError(
+                        "Legacy database has no recorded embedding model. Confirm that "
+                        f"{model_name!r} generated the existing embeddings, then start once "
+                        "with ADOPT_LEGACY_EMBEDDINGS=true."
+                    )
+
+            await conn.execute(
+                "INSERT INTO embedding_model (id, model_name, dimension) VALUES (1, ?, ?)",
+                (model_name, dimension),
+            )
 
     async def close(self) -> None:
         if self._conn is not None:

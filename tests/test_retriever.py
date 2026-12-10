@@ -128,6 +128,31 @@ async def test_get_graph_nodes_have_correct_fields(retriever, store):
         assert 0.0 <= node.importance <= 1.0
 
 
+async def test_get_graph_only_builds_edges_between_returned_nodes(retriever, db, mock_embedder):
+    recent_ids = [f"recent-{i:04}" for i in range(1000)]
+    shared_vector = mock_embedder.vector_to_bytes(np.array([1, 0], dtype=np.float32))
+    zero_vector = mock_embedder.vector_to_bytes(np.zeros(2, dtype=np.float32))
+    async with db.transaction() as conn:
+        await conn.executemany(
+            "INSERT INTO memories (id, agent_id, content, created_at, last_accessed) "
+            "VALUES (?, 'graph-agent', ?, '2025-01-01', ?)",
+            [("older", "older", "2025-01-01")]
+            + [(memory_id, memory_id, "2025-01-02") for memory_id in recent_ids],
+        )
+        await conn.executemany(
+            "INSERT INTO embeddings (memory_id, vector) VALUES (?, ?)",
+            [(memory_id, shared_vector) for memory_id in ["older", *recent_ids[:2]]]
+            + [(memory_id, zero_vector) for memory_id in recent_ids[2:]],
+        )
+
+    graph = await retriever.get_graph("graph-agent")
+
+    assert [node.id for node in graph.nodes] == recent_ids
+    assert [(edge.source, edge.target, edge.weight) for edge in graph.edges] == [
+        (recent_ids[0], recent_ids[1], 1.0)
+    ]
+
+
 async def test_search_exclude_compressed(retriever, store):
     m = await store.create(MemoryCreate(content="compressed memory", agent_id="comp-agent"))
     await store._db.execute("UPDATE memories SET is_compressed = 1 WHERE id = ?", (m.id,))
